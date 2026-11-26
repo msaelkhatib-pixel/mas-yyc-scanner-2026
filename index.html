@@ -1,8 +1,7 @@
 <!DOCTYPE html>
 <html lang="en">
 <head>
-  <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
   <meta name="format-detection" content="telephone=no">
   <title>MAS YYC QR Scanner 2026</title>
 
@@ -14,14 +13,17 @@
       text-align: center;
       background: #f8f9fa;
       margin: 0;
-      padding: 20px 10px;
+      transition: background-color 0.15s;
     }
 
-    h2 { margin-bottom: 20px; }
+    h2 {
+      margin-top: 20px;
+    }
 
     #reader {
       width: 90vw;
       max-width: 400px;
+      aspect-ratio: 3/4;
       margin: 20px auto;
       border: 2px solid #007bff;
       border-radius: 12px;
@@ -31,32 +33,58 @@
     #result {
       font-size: 1.2rem;
       font-weight: 600;
-      padding: 15px;
-      min-height: 50px;
+      padding: 10px;
+    }
+
+    .processing-message {
+      font-size: 2.5rem;
+      font-weight: bold;
+      color: #007bff;
+      padding-top: 50px;
+    }
+
+    .checkmark {
+      font-size: 2.5rem;
+      color: white;
+    }
+
+    .cross {
+      font-size: 2.5rem;
+      color: white;
+    }
+
+    .result-message {
+      color: white;
+      font-size: 1.4rem;
+      font-weight: bold;
+    }
+
+    .error-message {
+      color: white;
+      font-size: 1.3rem;
+      font-weight: bold;
     }
 
     button {
       background: #007bff;
       color: white;
-      padding: 14px 22px;
+      padding: 12px;
       border: none;
       border-radius: 8px;
-      font-size: 1rem;
       width: 90vw;
       max-width: 400px;
-      margin: 8px auto;
+      font-size: 1rem;
+      margin: 10px auto;
     }
 
     #stopBtn {
       background: #dc3545;
     }
-
-    .success { color: #198754; }
-    .error { color: #dc3545; }
   </style>
 </head>
 
 <body>
+
   <h2>MAS YYC QR Scanner (2026)</h2>
 
   <div id="reader" style="display:none;"></div>
@@ -67,20 +95,32 @@
   <button id="stopBtn" style="display:none;">Stop Camera</button>
 
   <script>
+
     let scanner;
     let isProcessing = false;
+    let restartTimer = null;
 
     const resultElement = document.getElementById("result");
     const readerElement = document.getElementById("reader");
     const startButton = document.getElementById("startBtn");
     const stopButton = document.getElementById("stopBtn");
 
+    // --------------------------------------------------
+    // START CAMERA
+    // --------------------------------------------------
+
     async function startScanner() {
-      startButton.disabled = true;
+
+      if (restartTimer) {
+        clearTimeout(restartTimer);
+        restartTimer = null;
+      }
+
       resultElement.className = "";
-      resultElement.textContent = "Starting camera...";
+      resultElement.textContent = "Initializing camera...";
 
       try {
+
         if (!scanner) {
           scanner = new Html5Qrcode("reader");
         }
@@ -91,58 +131,81 @@
           { facingMode: "environment" },
           {
             fps: 10,
-            qrbox: { width: 250, height: 250 },
+            qrbox: { width: 300, height: 300 },
             aspectRatio: 1.0
           },
           onScanSuccess,
           () => {}
         );
 
-        resultElement.textContent = "Camera ready. Scan a QR code.";
+        resultElement.textContent = "";
+
         startButton.style.display = "none";
         stopButton.style.display = "block";
 
       } catch (error) {
+
         readerElement.style.display = "none";
+
         resultElement.className = "error";
         resultElement.textContent = "Camera error: " + error;
+
+        startButton.style.display = "block";
         startButton.disabled = false;
+        stopButton.style.display = "none";
+
       }
     }
 
+
+    // --------------------------------------------------
+    // STOP CAMERA
+    // --------------------------------------------------
+
     async function stopScanner() {
+
       if (scanner && scanner.isScanning) {
         try {
           await scanner.stop();
         } catch (error) {
-          console.log(error);
+          console.log("Camera stop error:", error);
         }
       }
 
       readerElement.style.display = "none";
-      startButton.style.display = "block";
-      startButton.disabled = false;
       stopButton.style.display = "none";
     }
 
+
+    // --------------------------------------------------
+    // QR CODE DETECTED
+    // --------------------------------------------------
+
     async function onScanSuccess(decodedText) {
+
       if (isProcessing) return;
 
       isProcessing = true;
 
       await stopScanner();
 
-      resultElement.className = "";
-      resultElement.textContent = "Processing scan...";
+      resultElement.className = "processing-message";
+      resultElement.textContent = "⌛ Processing Scan...";
 
       if (!window.opener || window.opener.closed) {
+
         resultElement.className = "error";
         resultElement.textContent =
-          "The registration window is not available. Please reopen the scanner from the registration app.";
+          "Registration window is unavailable. Reopen the scanner.";
+
+        startButton.style.display = "block";
+        startButton.disabled = false;
         isProcessing = false;
+
         return;
       }
 
+      // Send scanned ID to Apps Script
       window.opener.postMessage(
         {
           type: "MAS_YYC_QR_SCAN",
@@ -150,36 +213,121 @@
         },
         "*"
       );
-
-      resultElement.textContent = "Waiting for attendance confirmation...";
     }
 
-    // Receive attendance result from Apps Script launcher.
+
+    // --------------------------------------------------
+    // DISPLAY RESULT AND AUTOMATICALLY RESTART
+    // --------------------------------------------------
+
+    function handleResponse(data) {
+
+      readerElement.style.display = "none";
+
+      resultElement.className = "";
+
+      if (data.status === "success") {
+
+        // Green for Check In, red for Check Out
+        document.body.style.backgroundColor = data.color;
+
+        resultElement.innerHTML =
+          '<span class="checkmark">✔</span><br>' +
+          '<span class="result-message">' +
+          data.action + ': ' + data.id +
+          '</span>';
+
+      } else {
+
+        // Invalid QR code
+        document.body.style.backgroundColor = "#ffc107";
+
+        resultElement.innerHTML =
+          '<span class="cross">✖</span><br>' +
+          '<span class="error-message">' +
+          (data.message || "QR code not found.") +
+          '</span>';
+      }
+
+      // Flash result, then restart camera
+      restartTimer = setTimeout(() => {
+
+        document.body.style.backgroundColor = "#f8f9fa";
+        resultElement.textContent = "";
+
+        isProcessing = false;
+
+        startScanner();
+
+      }, 700);
+    }
+
+
+    // --------------------------------------------------
+    // RECEIVE RESPONSE FROM APPS SCRIPT
+    // --------------------------------------------------
+
     window.addEventListener("message", function(event) {
+
       if (event.source !== window.opener) return;
 
       const message = event.data;
 
       if (!message || message.type !== "MAS_YYC_SCAN_RESULT") return;
 
-      const data = message.result;
+      handleResponse(message.result);
 
-      if (data.status === "success") {
-        resultElement.className = "success";
-        resultElement.textContent = "✔ " + data.action + ": " + data.id;
-      } else {
-        resultElement.className = "error";
-        resultElement.textContent = "✖ " + (data.message || "QR code not found.");
-      }
-
-      isProcessing = false;
-      startButton.textContent = "Scan Next";
-      startButton.style.display = "block";
-      startButton.disabled = false;
     });
 
-    startButton.addEventListener("click", startScanner);
-    stopButton.addEventListener("click", stopScanner);
-  </script>
-</body>
-</html>
+
+    // --------------------------------------------------
+    // SERVER ERROR
+    // --------------------------------------------------
+
+    function handleFailure(error) {
+
+      document.body.style.backgroundColor = "#ffc107";
+
+      resultElement.className = "";
+      resultElement.innerHTML =
+        '<span style="font-size:2em;">⚠️</span><br>' +
+        '<span style="font-weight:bold;">SERVER ERROR</span><br>' +
+        '<span style="font-size:1rem;">' +
+        (error.message || "An unknown server error occurred.") +
+        '</span>';
+
+      restartTimer = setTimeout(() => {
+
+        document.body.style.backgroundColor = "#f8f9fa";
+        resultElement.textContent = "";
+
+        isProcessing = false;
+
+        startScanner();
+
+      }, 3000);
+    }
+
+
+    // --------------------------------------------------
+    // BUTTON EVENTS
+    // --------------------------------------------------
+
+    startButton.addEventListener("click", function() {
+      startButton.disabled = true;
+      startScanner();
+    });
+
+    stopButton.addEventListener("click", async function() {
+
+      if (restartTimer) {
+        clearTimeout(restartTimer);
+        restartTimer = null;
+      }
+
+      await stopScanner();
+
+      isProcessing = false;
+
+      document.body.style.backgroundColor = "#f8f9fa";
+      resultElement.textContent = "Camera stopped.";
