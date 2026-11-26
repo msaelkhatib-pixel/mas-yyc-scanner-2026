@@ -1,11 +1,185 @@
 <!DOCTYPE html>
-<html>
+<html lang="en">
 <head>
   <meta charset="UTF-8">
-  <title>MAS YYC Scanner 2026</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="format-detection" content="telephone=no">
+  <title>MAS YYC QR Scanner 2026</title>
+
+  <script src="https://unpkg.com/html5-qrcode/html5-qrcode.min.js"></script>
+
+  <style>
+    body {
+      font-family: Arial, sans-serif;
+      text-align: center;
+      background: #f8f9fa;
+      margin: 0;
+      padding: 20px 10px;
+    }
+
+    h2 { margin-bottom: 20px; }
+
+    #reader {
+      width: 90vw;
+      max-width: 400px;
+      margin: 20px auto;
+      border: 2px solid #007bff;
+      border-radius: 12px;
+      overflow: hidden;
+    }
+
+    #result {
+      font-size: 1.2rem;
+      font-weight: 600;
+      padding: 15px;
+      min-height: 50px;
+    }
+
+    button {
+      background: #007bff;
+      color: white;
+      padding: 14px 22px;
+      border: none;
+      border-radius: 8px;
+      font-size: 1rem;
+      width: 90vw;
+      max-width: 400px;
+      margin: 8px auto;
+    }
+
+    #stopBtn {
+      background: #dc3545;
+    }
+
+    .success { color: #198754; }
+    .error { color: #dc3545; }
+  </style>
 </head>
+
 <body>
-  <h2>MAS YYC Scanner 2026</h2>
-  <p>Scanner hosting is being configured.</p>
+  <h2>MAS YYC QR Scanner (2026)</h2>
+
+  <div id="reader" style="display:none;"></div>
+
+  <p id="result">Ready to scan.</p>
+
+  <button id="startBtn">Start Camera</button>
+  <button id="stopBtn" style="display:none;">Stop Camera</button>
+
+  <script>
+    let scanner;
+    let isProcessing = false;
+
+    const resultElement = document.getElementById("result");
+    const readerElement = document.getElementById("reader");
+    const startButton = document.getElementById("startBtn");
+    const stopButton = document.getElementById("stopBtn");
+
+    async function startScanner() {
+      startButton.disabled = true;
+      resultElement.className = "";
+      resultElement.textContent = "Starting camera...";
+
+      try {
+        if (!scanner) {
+          scanner = new Html5Qrcode("reader");
+        }
+
+        readerElement.style.display = "block";
+
+        await scanner.start(
+          { facingMode: "environment" },
+          {
+            fps: 10,
+            qrbox: { width: 250, height: 250 },
+            aspectRatio: 1.0
+          },
+          onScanSuccess,
+          () => {}
+        );
+
+        resultElement.textContent = "Camera ready. Scan a QR code.";
+        startButton.style.display = "none";
+        stopButton.style.display = "block";
+
+      } catch (error) {
+        readerElement.style.display = "none";
+        resultElement.className = "error";
+        resultElement.textContent = "Camera error: " + error;
+        startButton.disabled = false;
+      }
+    }
+
+    async function stopScanner() {
+      if (scanner && scanner.isScanning) {
+        try {
+          await scanner.stop();
+        } catch (error) {
+          console.log(error);
+        }
+      }
+
+      readerElement.style.display = "none";
+      startButton.style.display = "block";
+      startButton.disabled = false;
+      stopButton.style.display = "none";
+    }
+
+    async function onScanSuccess(decodedText) {
+      if (isProcessing) return;
+
+      isProcessing = true;
+
+      await stopScanner();
+
+      resultElement.className = "";
+      resultElement.textContent = "Processing scan...";
+
+      if (!window.opener || window.opener.closed) {
+        resultElement.className = "error";
+        resultElement.textContent =
+          "The registration window is not available. Please reopen the scanner from the registration app.";
+        isProcessing = false;
+        return;
+      }
+
+      window.opener.postMessage(
+        {
+          type: "MAS_YYC_QR_SCAN",
+          value: decodedText
+        },
+        "*"
+      );
+
+      resultElement.textContent = "Waiting for attendance confirmation...";
+    }
+
+    // Receive attendance result from Apps Script launcher.
+    window.addEventListener("message", function(event) {
+      if (event.source !== window.opener) return;
+
+      const message = event.data;
+
+      if (!message || message.type !== "MAS_YYC_SCAN_RESULT") return;
+
+      const data = message.result;
+
+      if (data.status === "success") {
+        resultElement.className = "success";
+        resultElement.textContent = "✔ " + data.action + ": " + data.id;
+      } else {
+        resultElement.className = "error";
+        resultElement.textContent = "✖ " + (data.message || "QR code not found.");
+      }
+
+      isProcessing = false;
+      startButton.textContent = "Scan Next";
+      startButton.style.display = "block";
+      startButton.disabled = false;
+    });
+
+    startButton.addEventListener("click", startScanner);
+    stopButton.addEventListener("click", stopScanner);
+  </script>
 </body>
 </html>
